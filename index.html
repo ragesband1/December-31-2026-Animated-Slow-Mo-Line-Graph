@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Animated Slow-Mo Line Graph</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    /* Custom range slider styling for smooth timeline scrubbing */
+    input[type="range"].scrubber {
+      -webkit-appearance: none;
+      appearance: none;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    input[type="range"].scrubber::-webkit-slider-runnable-track {
+      height: 8px;
+      border-radius: 9999px;
+      background: rgba(51, 65, 85, 0.7);
+    }
+
+    input[type="range"].scrubber::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 9999px;
+      background: #22c55e;
+      border: 2px solid #ecfdf5;
+      box-shadow: 0 0 14px rgba(34, 197, 94, 0.85);
+      margin-top: -5px;
+      transition: transform 0.15s ease;
+    }
+
+    input[type="range"].scrubber::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+    }
+
+    input[type="range"].scrubber::-moz-range-track {
+      height: 8px;
+      border-radius: 9999px;
+      background: rgba(51, 65, 85, 0.7);
+    }
+
+    input[type="range"].scrubber::-moz-range-thumb {
+      width: 18px;
+      height: 18px;
+      border-radius: 9999px;
+      background: #22c55e;
+      border: 2px solid #ecfdf5;
+      box-shadow: 0 0 14px rgba(34, 197, 94, 0.85);
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex items-center justify-center p-4 sm:p-6 overflow-x-hidden">
+  <!-- Main Dashboard Card -->
+  <main class="w-full max-w-5xl rounded-3xl bg-slate-900/90 border border-slate-800/90 shadow-2xl shadow-black/60 p-4 sm:p-7 space-y-5">
+    <!-- Header & Live Readouts -->
+    <header class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div class="space-y-1">
+        <div class="flex items-center gap-2.5">
+          <span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-[0_0_12px_#22c55e]"></span>
+          <h1 class="text-lg sm:text-2xl font-semibold tracking-tight text-white">
+            Ocean Telemetry Curve
+          </h1>
+          <span id="speedBadge" class="text-xs font-medium px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+            0.25x Slow-Mo
+          </span>
+        </div>
+        <p class="text-xs sm:text-sm text-slate-400">
+          Frame-accurate spline animation with slow-motion scrubbing and rainbow leading-edge glow.
+        </p>
+      </div>
+
+      <!-- Live Value Readout Cards -->
+      <div class="grid grid-cols-3 gap-2.5 sm:gap-3">
+        <div class="rounded-2xl bg-slate-950/80 border border-slate-800 px-3 py-2.5">
+          <div class="text-[11px] uppercase tracking-wider text-slate-400">Point</div>
+          <div id="liveLabel" class="text-sm sm:text-base font-semibold text-slate-100 tabular-nums mt-0.5">Q1</div>
+        </div>
+        <div class="rounded-2xl bg-slate-950/80 border border-slate-800 px-3 py-2.5">
+          <div class="text-[11px] uppercase tracking-wider text-slate-400">Value</div>
+          <div id="liveValue" class="text-sm sm:text-base font-semibold text-emerald-400 tabular-nums mt-0.5">18.0</div>
+        </div>
+        <div class="rounded-2xl bg-slate-950/80 border border-slate-800 px-3 py-2.5">
+          <div class="text-[11px] uppercase tracking-wider text-slate-400">Progress</div>
+          <div id="liveProgress" class="text-sm sm:text-base font-semibold text-sky-300 tabular-nums mt-0.5">0%</div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Canvas Container -->
+    <section class="relative w-full rounded-2xl bg-slate-950 border border-slate-800/90 overflow-hidden">
+      <div class="w-full h-[290px] sm:h-[380px] md:h-[430px] relative">
+        <canvas id="graphCanvas" class="w-full h-full block touch-none"></canvas>
+      </div>
+    </section>
+
+    <!-- Playback & Slow-Motion Controls -->
+    <section class="rounded-2xl bg-slate-950/70 border border-slate-800/80 p-3.5 sm:p-4 space-y-4">
+      <!-- Timeline Scrubber -->
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between text-xs text-slate-400">
+          <span>Timeline Scrubber</span>
+          <span id="scrubberReadout" class="tabular-nums text-slate-300">0.0%</span>
+        </div>
+        <input
+          id="scrubber"
+          type="range"
+          min="0"
+          max="1000"
+          value="0"
+          aria-label="Timeline scrubber"
+          class="scrubber w-full"
+        />
+      </div>
+
+      <!-- Action Buttons & Speed Toggle -->
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <!-- Play/Pause & Replay -->
+        <div class="flex items-center gap-2.5">
+          <button
+            id="playPauseBtn"
+            type="button"
+            class="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 font-semibold text-sm transition shadow-[0_0_20px_rgba(34,197,94,0.35)]"
+          >
+            <svg id="playIcon" class="w-4 h-4 hidden" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M8 5v14l11-7z" />
+            </svg>
+            <svg id="pauseIcon" class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M6 5h4v14H6zm8 0h4v14h-4z" />
+            </svg>
+            <span id="playPauseText">Pause</span>
+          </button>
+
+          <button
+            id="replayBtn"
+            type="button"
+            class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-[0.98] text-slate-100 font-medium text-sm border border-slate-700 transition"
+          >
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+              <path d="M3 3v5h5" />
+            </svg>
+            <span>Replay</span>
+          </button>
+        </div>
+
+        <!-- Slow-Mo Toggle (0.25x, 0.5x, 1x) -->
+        <div class="flex items-center gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800 self-start sm:self-auto" role="group" aria-label="Playback speed">
+          <button
+            type="button"
+            data-speed="0.25"
+            class="speed-btn px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+          >
+            0.25x
+          </button>
+          <button
+            type="button"
+            data-speed="0.5"
+            class="speed-btn px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition text-slate-400 hover:text-slate-100 border border-transparent"
+          >
+            0.5x
+          </button>
+          <button
+            type="button"
+            data-speed="1"
+            class="speed-btn px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition text-slate-400 hover:text-slate-100 border border-transparent"
+          >
+            1x
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (() => {
+      // Dataset for the animated line graph
+      const DATASET = [
+        { label: '00s', value: 18 },
+        { label: '04s', value: 34 },
+        { label: '08s', value: 27 },
+        { label: '12s', value: 52 },
+        { label: '16s', value: 46 },
+        { label: '20s', value: 74 },
+        { label: '24s', value: 65 },
+        { label: '28s', value: 88 },
+        { label: '32s', value: 81 },
+        { label: '36s', value: 96 },
+      ];
+
+      // DOM elements
+      const canvas = document.getElementById('graphCanvas');
+      const ctx = canvas.getContext('2d');
+      const scrubber = document.getElementById('scrubber');
+      const playPauseBtn = document.getElementById('playPauseBtn');
+      const playPauseText = document.getElementById('playPauseText');
+      const playIcon = document.getElementById('playIcon');
+      const pauseIcon = document.getElementById('pauseIcon');
+      const replayBtn = document.getElementById('replayBtn');
+      const speedButtons = Array.from(document.querySelectorAll('.speed-btn'));
+      const speedBadge = document.getElementById('speedBadge');
+      const liveLabel = document.getElementById('liveLabel');
+      const liveValue = document.getElementById('liveValue');
+      const liveProgress = document.getElementById('liveProgress');
+      const scrubberReadout = document.getElementById('scrubberReadout');
+
+      // Animation state
+      const BASE_DURATION_MS = 6500; // Base duration at 1x speed
+      let progress = 0; // Normalized [0, 1]
+      let speed = 0.25; // Default to slow-mo 0.25x
+      let isPlaying = true;
+      let isScrubbing = false;
+      let lastTimestamp = null;
+      let cssWidth = 0;
+      let cssHeight = 0;
+
+      // Resize canvas cleanly for Retina/HiDPI displays
+      function resizeCanvas() {
+        const rect = canvas.parentElement.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        cssWidth = Math.max(280, rect.width);
+        cssHeight = Math.max(220, rect.height);
+
+        canvas.width = Math.round(cssWidth * dpr);
+        canvas.height = Math.round(cssHeight * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      // Compute chart coordinate bounds
+      function getChartBounds() {
+        const isCompact = cssWidth < 520;
+        const padLeft = isCompact ? 44 : 58;
+        const padRight = isCompact ? 20 : 32;
+        const padTop = isCompact ? 24 : 32;
+        const padBottom = isCompact ? 38 : 44;
+
+        return {
+          left: padLeft,
+          right: cssWidth - padRight,
+          top: padTop,
+          bottom: cssHeight - padBottom,
+          width: Math.max(10, cssWidth - padLeft - padRight),
+          height: Math.max(10, cssHeight - padTop - padBottom),
+        };
+      }
+
+      // Map data index to canvas coordinates
+      function getPoint(index, bounds, maxVal) {
+        const count = DATASET.length;
+        const x = bounds.left + (index / (count - 1)) * bounds.width;
+        const ratio = DATASET[index].value / maxVal;
+        const y = bounds.bottom - ratio * bounds.height;
+        return { x, y };
+      }
+
+      // Sample a smooth Catmull-Rom-inspired interpolated point along the curve
+      function sampleCurveAt(t, bounds, maxVal) {
+        const clamped = Math.max(0, Math.min(1, t));
+        const segments = DATASET.length - 1;
+        const scaled = clamped * segments;
+        const i = Math.min(Math.floor(scaled), segments - 1);
+        const localT = scaled - i;
+
+        const p0 = getPoint(Math.max(0, i - 1), bounds, maxVal);
+        const p1 = getPoint(i, bounds, maxVal);
+        const p2 = getPoint(i + 1, bounds, maxVal);
+        const p3 = getPoint(Math.min(segments, i + 2), bounds, maxVal);
+
+        // Smooth cubic Hermite interpolation matching visual curve
+        const t2 = localT * localT;
+        const t3 = t2 * localT;
+        const tension = 0.35;
+
+        const m1x = (p2.x - p0.x) * tension;
+        const m1y = (p2.y - p0.y) * tension;
+        const m2x = (p3.x - p1.x) * tension;
+        const m2y = (p3.y - p1.y) * tension;
+
+        const h00 = 2 * t3 - 3 * t2 + 1;
+        const h10 = t3 - 2 * t2 + localT;
+        const h01 = -2 * t3 + 3 * t2;
+        const h11 = t3 - t2;
+
+        const x = h00 * p1.x + h10 * m1x + h01 * p2.x + h11 * m2x;
+        const y = h00 * p1.y + h10 * m1y + h01 * p2.y + h11 * m2y;
+
+        const interpolatedValue =
+          DATASET[i].value + (DATASET[i + 1].value - DATASET[i].value) * localT;
+        const label =
+          localT < 0.5 ? DATASET[i].label : DATASET[i + 1].label;
+
+        return { x, y, value: interpolatedValue, label };
+      }
+
+      // Build smooth path commands for points array
+      function traceSmoothPath(targetCtx, points) {
+        if (points.length === 0) return;
+        targetCtx.moveTo(points[0].x, points[0].y);
+        if (points.length === 1) return;
+
+        for (let i = 0; i < points.length - 1; i++) {
+          const p0 = points[Math.max(0, i - 1)];
+          const p1 = points[i];
+          const p2 = points[i + 1];
+          const p3 = points[Math.min(points.length - 1, i + 2)];
+
+          const tension = 0.35;
+          const cp1x = p1.x + (p2.x - p0.x) * tension;
+          const cp1y = p1.y + (p2.y - p0.y) * tension;
+          const cp2x = p2.x - (p3.x - p1.x) * tension;
+          const cp2y = p2.y - (p3.y - p1.y) * tension;
+
+          targetCtx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y);
+        }
+      }
+
+      // Draw axis gridlines and labels
+      function drawGrid(bounds, maxVal) {
+        const rows = 5;
+        ctx.save();
+        ctx.font = '11px Inter, system-ui, sans-serif';
+        ctx.textBaseline = 'middle';
+
+        for (let r = 0; r <= rows; r++) {
+          const ratio = r / rows;
+          const y = bounds.bottom - ratio * bounds.height;
+          const val = Math.round(ratio * maxVal);
+
+          // Horizontal gridline
+          ctx.strokeStyle = r === 0 ? 'rgba(148, 163, 184, 0.35)' : 'rgba(51, 65, 85, 0.45)';
+          ctx.lineWidth = r === 0 ? 1.25 : 1;
+          ctx.beginPath();
+          ctx.moveTo(bounds.left, y);
+          ctx.lineTo(bounds.right, y);
+          ctx.stroke();
+
+          // Y-axis label
+          ctx.fillStyle = '#94a3b8';
+          ctx.textAlign = 'right';
+          ctx.fillText(String(val), bounds.left - 10, y);
+        }
+
+        // Vertical gridlines & X-axis labels
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        DATASET.forEach((item, idx) => {
+          const pt = getPoint(idx, bounds, maxVal);
+          ctx.strokeStyle = 'rgba(51, 65, 85, 0.25)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(pt.x, bounds.top);
+          ctx.lineTo(pt.x, bounds.bottom);
+          ctx.stroke();
+
+          if (cssWidth >= 480 || idx % 2 === 0) {
+            ctx.fillStyle = '#94a3b8';
+            ctx.fillText(item.label, pt.x, bounds.bottom + 10);
+          }
+        });
+
+        ctx.restore();
+      }
+
+      // Main render function
+      function render(now = 0) {
+        const bounds = getChartBounds();
+        const maxVal = Math.max(...DATASET.map((d) => d.value)) * 1.08;
+
+        ctx.clearRect(0, 0, cssWidth, cssHeight);
+        drawGrid(bounds, maxVal);
+
+        // Collect sampled points up to current progress
+        const totalSamples = Math.max(2, Math.ceil(progress * 180));
+        const sampledPoints = [];
+        for (let s = 0; s <= totalSamples; s++) {
+          const t = (s / totalSamples) * progress;
+          sampledPoints.push(sampleCurveAt(t, bounds, maxVal));
+        }
+
+        const head = sampleCurveAt(progress, bounds, maxVal);
+
+        if (sampledPoints.length >= 2) {
+          // Soft gradient area fill beneath the drawn curve
+          const areaGrad = ctx.createLinearGradient(0, bounds.top, 0, bounds.bottom);
+          areaGrad.addColorStop(0, 'rgba(34, 197, 94, 0.34)');
+          areaGrad.addColorStop(0.6, 'rgba(16, 185, 129, 0.11)');
+          areaGrad.addColorStop(1, 'rgba(34, 197, 94, 0.0)');
+
+          ctx.save();
+          ctx.beginPath();
+          traceSmoothPath(ctx, sampledPoints);
+          ctx.lineTo(head.x, bounds.bottom);
+          ctx.lineTo(sampledPoints[0].x, bounds.bottom);
+          ctx.closePath();
+          ctx.fillStyle = areaGrad;
+          ctx.fill();
+          ctx.restore();
+
+          // Outer neon ocean-green glow pass
+          ctx.save();
+          ctx.beginPath();
+          traceSmoothPath(ctx, sampledPoints);
+          ctx.strokeStyle = 'rgba(34, 197, 94, 0.35)';
+          ctx.lineWidth = 10;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.shadowColor = '#22c55e';
+          ctx.shadowBlur = 24;
+          ctx.stroke();
+          ctx.restore();
+
+          // Crisp neon ocean-green stroke
+          ctx.save();
+          ctx.beginPath();
+          traceSmoothPath(ctx, sampledPoints);
+          ctx.strokeStyle = '#22c55e';
+          ctx.lineWidth = 3.25;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.shadowColor = '#4ade80';
+          ctx.shadowBlur = 12;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Subtle crosshair guide at leading point
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(head.x, bounds.top);
+        ctx.lineTo(head.x, bounds.bottom);
+        ctx.stroke();
+        ctx.restore();
+
+        // Subtle rainbow glow highlight on the active leading point
+        const hueShift = (now * 0.08 + progress * 360) % 360;
+        const haloRadius = 26 + Math.sin(now * 0.008) * 3;
+        const rainbowHalo = ctx.createRadialGradient(
+          head.x,
+          head.y,
+          2,
+          head.x,
+          head.y,
+          haloRadius
+        );
+        rainbowHalo.addColorStop(0, `hsla(${hueShift}, 95%, 70%, 0.72)`);
+        rainbowHalo.addColorStop(0.35, `hsla(${(hueShift + 90) % 360}, 95%, 65%, 0.38)`);
+        rainbowHalo.addColorStop(0.7, `hsla(${(hueShift + 210) % 360}, 95%, 65%, 0.16)`);
+        rainbowHalo.addColorStop(1, 'hsla(0, 0%, 0%, 0)');
+
+        ctx.save();
+        ctx.fillStyle = rainbowHalo;
+        ctx.beginPath();
+        ctx.arc(head.x, head.y, haloRadius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Leading point core dot
+        ctx.fillStyle = '#ecfdf5';
+        ctx.strokeStyle = '#22c55e';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(head.x, head.y, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // Update live readouts & scrubber UI
+        const pct = progress * 100;
+        liveLabel.textContent = head.label;
+        liveValue.textContent = head.value.toFixed(1);
+        liveProgress.textContent = `${pct.toFixed(0)}%`;
+        scrubberReadout.textContent = `${pct.toFixed(1)}%`;
+
+        if (!isScrubbing) {
+          scrubber.value = String(Math.round(progress * 1000));
+        }
+      }
+
+      // Update play/pause button visuals
+      function syncPlayButton() {
+        if (isPlaying) {
+          playPauseText.textContent = 'Pause';
+          playIcon.classList.add('hidden');
+          pauseIcon.classList.remove('hidden');
+        } else {
+          playPauseText.textContent = progress >= 1 ? 'Play' : 'Resume';
+          playIcon.classList.remove('hidden');
+          pauseIcon.classList.add('hidden');
+        }
+      }
+
+      // Update speed toggle active styling
+      function updateSpeedButtons(nextSpeed) {
+        speed = nextSpeed;
+        speedBadge.textContent = speed < 1 ? `${speed}x Slow-Mo` : `${speed}x Normal`;
+
+        speedButtons.forEach((btn) => {
+          const btnSpeed = Number(btn.dataset.speed);
+          const active = btnSpeed === speed;
+          btn.className = active
+            ? 'speed-btn px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+            : 'speed-btn px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition text-slate-400 hover:text-slate-100 border border-transparent';
+        });
+      }
+
+      // Animation loop
+      function tick(timestamp) {
+        if (lastTimestamp === null) {
+          lastTimestamp = timestamp;
+        }
+        const deltaMs = timestamp - lastTimestamp;
+        lastTimestamp = timestamp;
+
+        if (isPlaying && !isScrubbing) {
+          const deltaProgress = (deltaMs * speed) / BASE_DURATION_MS;
+          progress = Math.min(1, progress + deltaProgress);
+          if (progress >= 1) {
+            isPlaying = false;
+            syncPlayButton();
+          }
+        }
+
+        render(timestamp);
+        requestAnimationFrame(tick);
+      }
+
+      // Event listeners
+      playPauseBtn.addEventListener('click', () => {
+        if (progress >= 1 && !isPlaying) {
+          progress = 0;
+        }
+        isPlaying = !isPlaying;
+        syncPlayButton();
+      });
+
+      replayBtn.addEventListener('click', () => {
+        progress = 0;
+        isPlaying = true;
+        lastTimestamp = performance.now();
+        syncPlayButton();
+        render(lastTimestamp);
+      });
+
+      speedButtons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          updateSpeedButtons(Number(btn.dataset.speed));
+        });
+      });
+
+      scrubber.addEventListener('pointerdown', () => {
+        isScrubbing = true;
+      });
+
+      scrubber.addEventListener('input', (e) => {
+        isScrubbing = true;
+        progress = Number(e.target.value) / 1000;
+        render(performance.now());
+      });
+
+      const finishScrub = () => {
+        isScrubbing = false;
+        lastTimestamp = performance.now();
+        syncPlayButton();
+      };
+
+      scrubber.addEventListener('pointerup', finishScrub);
+      scrubber.addEventListener('change', finishScrub);
+
+      window.addEventListener('resize', () => {
+        resizeCanvas();
+        render(performance.now());
+      });
+
+      // Initialize
+      resizeCanvas();
+      updateSpeedButtons(0.25);
+      syncPlayButton();
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>
